@@ -122,23 +122,27 @@ fn connect(scene: &UIWindowScene) {
     });
 
     for window in windows {
-        unsafe { window.setWindowScene(Some(scene)) };
-        reset_root(&window);
+        attach(&window, scene);
         window.makeKeyAndVisible();
     }
 
     bevy_log::debug!("scene connected");
 }
 
-/// Sets a window's root view controller again once the window is on its scene, before it is
-/// shown. A window made without a scene (as winit makes it) that got its root view controller
-/// before it was put on a scene keeps the safe area of the screen held upright: on a phone on
-/// its side top 62, bottom 34 and the sides none instead of left 62, right 62, bottom 20
-/// (iPhone 17 / 18 Pro, iOS 26.5 and 27.2). Setting it again after the window is shown no
-/// longer helps.
-fn reset_root(window: &UIWindow) {
-    if let Some(controller) = window.rootViewController() {
+/// Changing scenes can rotate the window synchronously. If the root controller
+/// is still attached, UIKit can call layoutSubviews during the move, when
+/// WinitView has no window yet. winit 0.30 unwraps that window and aborts.
+///
+/// Move the empty window, then restore its controller before showing it so
+/// UIKit computes safe-area insets in the destination scene's orientation.
+fn attach(window: &UIWindow, scene: &UIWindowScene) {
+    let controller = window.rootViewController();
+    if controller.is_some() {
         window.setRootViewController(None);
+    }
+    // SAFETY: Both call sites run on the main thread with a live window and scene.
+    unsafe { window.setWindowScene(Some(scene)) };
+    if let Some(controller) = controller {
         window.setRootViewController(Some(&controller));
     }
 }
@@ -180,10 +184,7 @@ pub(crate) fn swizzle() {
             track(window);
 
             match SCENE.with_borrow(Clone::clone) {
-                Some(scene) => {
-                    unsafe { window.setWindowScene(Some(&scene)) };
-                    reset_root(window);
-                }
+                Some(scene) => attach(window, &scene),
                 // Keep it hidden: showing a sceneless window is a UIKit warning, and `connect`
                 // makes it key and visible once there is a scene.
                 None => return,
